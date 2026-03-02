@@ -1,0 +1,109 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    /* ─── Light Mode ──────────────────────────── */
+    --background: 0 0% 98%;           /* Warm off-white #FAFAFA */
+    --foreground: 240 10% 10%;        /* Near-black with blue undertone */
+    --card: 0 0% 100%;                /* Pure white */
+    --card-foreground: 240 10% 10%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 240 10% 10%;
+    --primary: 239 84% 67%;           /* Electric indigo #6366F1 */
+    --primary-foreground: 0 0% 100%;
+    --secondary: 240 5% 96%;          /* Light gray surface */
+    --secondary-foreground: 240 6% 25%;
+    --accent: 347 77% 50%;            /* Hot rose #E11D48 */
+    --accent-foreground: 0 0% 100%;
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 0 0% 100%;
+    --success: 160 84% 39%;           /* Emerald #10B981 */
+    --success-foreground: 0 0% 100%;
+    --muted: 240 5% 96%;
+    --muted-foreground: 240 4% 46%;
+    --border: 240 6% 90%;
+    --input: 240 6% 90%;
+    --ring: 239 84% 67%;
+
+    /* ─── Feature Tokens ──────────────────────── */
+    --star: 43 96% 56%;               /* Amber gold #F59E0B */
+    --chart-primary: 239 84% 67%;
+    --chart-secondary: 347 77% 50%;
+    --chart-stroke: 240 6% 85%;
+    --chart-fill: 239 84% 67%;
+    --vibe-low: 0 72% 51%;            /* Red */
+    --vibe-medium: 25 95% 53%;        /* Orange */
+    --vibe-high: 160 84% 39%;         /* Emerald */
+    --vibe-perfect: 239 84% 67%;      /* Indigo */
+
+    --radius: 0.75rem;
+  }
+
+  .dark {
+    /* ─── Dark Mode (PRIMARY EXPERIENCE) ──────── */
+    --background: 240 20% 4%;         /* Deep blue-black #0A0A12 */
+    --foreground: 0 0% 95%;           /* Off-white #F2F2F2 */
+    --card: 240 15% 9%;               /* Elevated surface #151520 */
+    --card-foreground: 0 0% 95%;
+    --popover: 240 15% 11%;
+    --popover-foreground: 0 0% 95%;
+    --primary: 239 84% 67%;           /* Electric indigo (same) */
+    --primary-foreground: 0 0% 100%;
+    --secondary: 240 10% 14%;         /* Dark surface */
+    --secondary-foreground: 0 0% 80%;
+    --accent: 347 77% 50%;            /* Hot rose (same) */
+    --accent-foreground: 0 0% 100%;
+    --destructive: 0 72% 51%;
+    --destructive-foreground: 0 0% 100%;
+    --success: 160 84% 39%;
+    --success-foreground: 0 0% 100%;
+    --muted: 240 10% 14%;
+    --muted-foreground: 240 5% 55%;
+    --border: 240 10% 18%;
+    --input: 240 10% 18%;
+    --ring: 239 84% 67%;
+
+    --star: 43 96% 56%;
+    --chart-primary: 239 84% 67%;
+    --chart-secondary: 347 77% 50%;
+    --chart-stroke: 240 10% 25%;
+    --chart-fill: 239 84% 67%;
+    --vibe-low: 0 72% 51%;
+    --vibe-medium: 25 95% 53%;
+    --vibe-high: 160 84% 39%;
+    --vibe-perfect: 239 84% 67%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+  }
+}
+
+/* ─── Skeleton shimmer animation ──────────────────── */
+@keyframes shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.animate-shimmer {
+  background: linear-gradient(
+    90deg,
+    hsl(var(--muted)) 0%,
+    hsl(var(--muted-foreground) / 0.1) 50%,
+    hsl(var(--muted)) 100%
+  );
+  background-size: 200% 100%;
+  animation: shimmer 1.5s ease-in-out infinite;
+}
