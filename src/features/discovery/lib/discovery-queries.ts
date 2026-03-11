@@ -6,7 +6,7 @@
  */
 
 import { createServerClient } from "@/shared/lib/supabase/server";
-import { correlationToPercent } from "@/shared/lib/utils";
+import { correlationToPercent, cosineSimilarityToPercent } from "@/shared/lib/utils";
 import { PAGE_SIZES, TASTE } from "@/shared/lib/constants";
 import type { ProfileWithStats, ItemWithStats } from "@/shared/types/common";
 import { DEFAULT_THEME_COLOR } from "@/shared/types/common";
@@ -14,9 +14,10 @@ import { DEFAULT_THEME_COLOR } from "@/shared/types/common";
 /**
  * Get discovery suggestions: similar users the current user hasn't followed yet.
  *
- * Queries user_taste_similarities matview for top matches, filters out
- * already-followed users, joins with profiles, and optionally annotates
- * with a shared top tag (category) between the users.
+ * Queries user_embedding_similarities (GloVe cosine) as primary source,
+ * falls back to user_taste_similarities (Pearson correlation) if no
+ * embedding data exists. Filters out already-followed users, joins with
+ * profiles, and annotates with shared tags.
  */
 export async function getDiscoverySuggestions(
   userId: string,
@@ -43,43 +44,82 @@ export async function getDiscoverySuggestions(
   // Also exclude self
   followedIds.add(userId);
 
-  // Query similarities where user is either user_a or user_b
-  // Fetch more than needed to account for filtering out followed users
+  // Query embedding similarities (GloVe cosine) as primary source
   const fetchLimit = pageSize * 3;
 
-  const [asUserA, asUserB] = await Promise.all([
+  const [embAsA, embAsB] = await Promise.all([
     supabase
-      .from("user_taste_similarities")
-      .select("user_b, correlation, shared_ratings")
+      .from("user_embedding_similarities")
+      .select("user_b, cosine_similarity")
       .eq("user_a", userId)
-      .gte("shared_ratings", TASTE.minSharedRatings)
-      .order("correlation", { ascending: false })
+      .order("cosine_similarity", { ascending: false })
       .limit(fetchLimit),
     supabase
-      .from("user_taste_similarities")
-      .select("user_a, correlation, shared_ratings")
+      .from("user_embedding_similarities")
+      .select("user_a, cosine_similarity")
       .eq("user_b", userId)
-      .gte("shared_ratings", TASTE.minSharedRatings)
-      .order("correlation", { ascending: false })
+      .order("cosine_similarity", { ascending: false })
       .limit(fetchLimit),
   ]);
 
   // Merge results, filtering out followed users
+  // matchMap stores similarity scores (0-1 for cosine, -1 to 1 for correlation)
   const matchMap = new Map<string, number>();
+  let usingEmbeddings = false;
 
-  if (asUserA.data) {
-    for (const row of asUserA.data) {
+  if (embAsA.data) {
+    for (const row of embAsA.data) {
       if (!followedIds.has(row.user_b)) {
-        matchMap.set(row.user_b, row.correlation ?? 0);
+        matchMap.set(row.user_b, row.cosine_similarity ?? 0);
+        usingEmbeddings = true;
       }
     }
   }
-  if (asUserB.data) {
-    for (const row of asUserB.data) {
+  if (embAsB.data) {
+    for (const row of embAsB.data) {
       if (!followedIds.has(row.user_a)) {
         const existing = matchMap.get(row.user_a);
-        if (existing === undefined || (row.correlation ?? 0) > existing) {
-          matchMap.set(row.user_a, row.correlation ?? 0);
+        if (existing === undefined || (row.cosine_similarity ?? 0) > existing) {
+          matchMap.set(row.user_a, row.cosine_similarity ?? 0);
+          usingEmbeddings = true;
+        }
+      }
+    }
+  }
+
+  // Fallback to Pearson correlation if no embedding data
+  if (matchMap.size === 0) {
+    const [corrAsA, corrAsB] = await Promise.all([
+      supabase
+        .from("user_taste_similarities")
+        .select("user_b, correlation, shared_ratings")
+        .eq("user_a", userId)
+        .gte("shared_ratings", TASTE.minSharedRatings)
+        .order("correlation", { ascending: false })
+        .limit(fetchLimit),
+      supabase
+        .from("user_taste_similarities")
+        .select("user_a, correlation, shared_ratings")
+        .eq("user_b", userId)
+        .gte("shared_ratings", TASTE.minSharedRatings)
+        .order("correlation", { ascending: false })
+        .limit(fetchLimit),
+    ]);
+
+    if (corrAsA.data) {
+      for (const row of corrAsA.data) {
+        if (!followedIds.has(row.user_b)) {
+          matchMap.set(row.user_b, row.correlation ?? 0);
+        }
+      }
+    }
+    if (corrAsB.data) {
+      for (const row of corrAsB.data) {
+        if (!followedIds.has(row.user_a)) {
+          const existing = matchMap.get(row.user_a);
+          if (existing === undefined || (row.correlation ?? 0) > existing) {
+            matchMap.set(row.user_a, row.correlation ?? 0);
+          }
         }
       }
     }
@@ -180,12 +220,14 @@ export async function getDiscoverySuggestions(
     sharedTag?: string;
   }> = [];
 
-  for (const [otherId, correlation] of sortedMatches) {
+  for (const [otherId, similarity] of sortedMatches) {
     const profile = profileMap.get(otherId);
     if (profile) {
       results.push({
         profile,
-        matchPercent: correlationToPercent(correlation),
+        matchPercent: usingEmbeddings
+          ? cosineSimilarityToPercent(similarity)
+          : correlationToPercent(similarity),
         sharedTag: sharedTagMap.get(otherId),
       });
     }
@@ -365,4 +407,207 @@ export async function getTrendingItems(
       reviewCount,
     };
   });
+}
+
+/**
+ * Get recommended items for a user based on embedding similarities.
+ *
+ * Strategy:
+ * 1. Find items similar to items the user has already reviewed
+ *    (using item_embedding_similarities table)
+ * 2. Fallback: find similar users → get their top-rated items
+ * 3. Exclude items the user has already reviewed
+ */
+export async function getRecommendedItems(
+  userId: string,
+  limit: number = 12
+): Promise<ItemWithStats[]> {
+  const supabase = await createServerClient();
+
+  // Get user's reviewed item IDs
+  const { data: userReviews } = await supabase
+    .from("reviews")
+    .select("item_id")
+    .eq("user_id", userId);
+
+  const reviewedItemIds = new Set<number>(
+    (userReviews ?? []).map((r) => r.item_id)
+  );
+
+  const candidateScores = new Map<number, number>();
+
+  // Strategy 1: Item-based collaborative filtering via embeddings
+  if (reviewedItemIds.size > 0) {
+    const reviewedIds = Array.from(reviewedItemIds);
+
+    // Fetch similarities where user's items appear on either side
+    const [asItemA, asItemB] = await Promise.all([
+      supabase
+        .from("item_embedding_similarities")
+        .select("item_a, item_b, cosine_similarity")
+        .in("item_a", reviewedIds)
+        .order("cosine_similarity", { ascending: false })
+        .limit(limit * 5),
+      supabase
+        .from("item_embedding_similarities")
+        .select("item_a, item_b, cosine_similarity")
+        .in("item_b", reviewedIds)
+        .order("cosine_similarity", { ascending: false })
+        .limit(limit * 5),
+    ]);
+
+    if (asItemA.data) {
+      for (const row of asItemA.data) {
+        if (!reviewedItemIds.has(row.item_b)) {
+          const existing = candidateScores.get(row.item_b) ?? 0;
+          candidateScores.set(row.item_b, Math.max(existing, row.cosine_similarity));
+        }
+      }
+    }
+    if (asItemB.data) {
+      for (const row of asItemB.data) {
+        if (!reviewedItemIds.has(row.item_a)) {
+          const existing = candidateScores.get(row.item_a) ?? 0;
+          candidateScores.set(row.item_a, Math.max(existing, row.cosine_similarity));
+        }
+      }
+    }
+  }
+
+  // Strategy 2: User-based fallback — find similar users' top-rated items
+  if (candidateScores.size < limit) {
+    const [asUserA, asUserB] = await Promise.all([
+      supabase
+        .from("user_embedding_similarities")
+        .select("user_b, cosine_similarity")
+        .eq("user_a", userId)
+        .order("cosine_similarity", { ascending: false })
+        .limit(10),
+      supabase
+        .from("user_embedding_similarities")
+        .select("user_a, cosine_similarity")
+        .eq("user_b", userId)
+        .order("cosine_similarity", { ascending: false })
+        .limit(10),
+    ]);
+
+    const similarUserIds: string[] = [];
+    if (asUserA.data) {
+      for (const row of asUserA.data) similarUserIds.push(row.user_b);
+    }
+    if (asUserB.data) {
+      for (const row of asUserB.data) similarUserIds.push(row.user_a);
+    }
+
+    if (similarUserIds.length > 0) {
+      const { data: theirReviews } = await supabase
+        .from("reviews")
+        .select("item_id, overall_score")
+        .in("user_id", similarUserIds)
+        .gte("overall_score", 4.0)
+        .order("overall_score", { ascending: false })
+        .limit(limit * 3);
+
+      if (theirReviews) {
+        for (const r of theirReviews) {
+          if (!reviewedItemIds.has(r.item_id) && !candidateScores.has(r.item_id)) {
+            // Use normalized score (4-5 → 0.5-1.0) as a fallback similarity
+            candidateScores.set(r.item_id, (r.overall_score - 3) / 2 * 0.5);
+          }
+        }
+      }
+    }
+  }
+
+  if (candidateScores.size === 0) {
+    return [];
+  }
+
+  // Sort by score and take top N
+  const topItems = Array.from(candidateScores.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, limit);
+
+  const itemIds = topItems.map(([id]) => id);
+
+  // Fetch item details
+  const { data: itemsData } = await supabase
+    .from("items")
+    .select(`
+      id,
+      name,
+      description,
+      image_url,
+      categories:category_id (
+        id,
+        name,
+        slug,
+        icon,
+        rating_dimensions
+      )
+    `)
+    .in("id", itemIds);
+
+  if (!itemsData || itemsData.length === 0) {
+    return [];
+  }
+
+  // Fetch review stats
+  const { data: allReviews } = await supabase
+    .from("reviews")
+    .select("item_id, overall_score")
+    .in("item_id", itemIds);
+
+  const statsMap = new Map<number, { totalScore: number; count: number }>();
+  if (allReviews) {
+    for (const r of allReviews) {
+      const existing = statsMap.get(r.item_id);
+      if (existing) {
+        existing.totalScore += r.overall_score;
+        existing.count += 1;
+      } else {
+        statsMap.set(r.item_id, { totalScore: r.overall_score, count: 1 });
+      }
+    }
+  }
+
+  // Build result, preserving score order
+  const itemMap = new Map<number, (typeof itemsData)[number]>();
+  for (const item of itemsData) {
+    itemMap.set(item.id as number, item);
+  }
+
+  return topItems
+    .map(([itemId]) => {
+      const item = itemMap.get(itemId);
+      if (!item) return null;
+
+      const cat = item.categories as unknown as {
+        id: number;
+        name: string;
+        slug: string;
+        icon: string;
+        rating_dimensions: string[] | null;
+      } | null;
+
+      const stats = statsMap.get(itemId);
+      const avgScore = stats ? stats.totalScore / stats.count : 0;
+
+      return {
+        id: item.id as number,
+        name: item.name as string,
+        description: (item.description as string | null) ?? "",
+        category: {
+          id: cat?.id ?? 0,
+          name: cat?.name ?? "",
+          slug: cat?.slug ?? "unknown",
+          icon: cat?.icon ?? "circle",
+          ratingDimensions: (cat?.rating_dimensions as string[] | undefined) ?? [],
+        },
+        imageUrl: item.image_url as string | null,
+        averageScore: Math.round(avgScore * 10) / 10,
+        reviewCount: stats?.count ?? 0,
+      };
+    })
+    .filter((x): x is ItemWithStats => x !== null);
 }

@@ -46,6 +46,18 @@ export async function GET(request: Request): Promise<Response> {
       errors.push(catError.message);
     }
 
+    // Refresh tag vectors matview
+    const { error: tagError } = await supabase.rpc(
+      "refresh_user_tag_vectors"
+    );
+    if (tagError) {
+      console.error(
+        "Failed to refresh user_tag_vectors:",
+        tagError.message
+      );
+      errors.push(tagError.message);
+    }
+
     if (errors.length > 0) {
       return Response.json(
         { success: false, errors, refreshedAt: new Date().toISOString() },

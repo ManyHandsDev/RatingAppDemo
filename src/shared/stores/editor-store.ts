@@ -12,7 +12,7 @@
  */
 
 import { create } from "zustand";
-import type { ProfileGridItem } from "@/shared/types/common";
+import type { ProfileGridItem, GridItemContent } from "@/shared/types/common";
 
 interface EditorState {
   /** Current grid items in their edited positions */
@@ -35,6 +35,9 @@ interface EditorState {
 
   /** Remove an item by position */
   removeItem: (position: number) => void;
+
+  /** Update the content of a specific item (e.g. inline text editing) */
+  updateItemContent: (itemId: number, content: GridItemContent) => void;
 
   /** Set the currently dragged item ID */
   setActiveId: (id: string | null) => void;
@@ -72,6 +75,14 @@ export const useEditorStore = create<EditorState>((set) => ({
       const reindexed = filtered.map((item, i) => ({ ...item, position: i }));
       return { items: reindexed, isDirty: true };
     }),
+
+  updateItemContent: (itemId, content) =>
+    set((state) => ({
+      items: state.items.map((item) =>
+        item.id === itemId ? { ...item, content } : item
+      ),
+      isDirty: true,
+    })),
 
   setActiveId: (activeId) => set({ activeId }),
 

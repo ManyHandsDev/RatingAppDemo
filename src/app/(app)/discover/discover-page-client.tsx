@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useCallback, useEffect } from "react";
+import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { motion } from "framer-motion";
 import { Compass, TrendingUp, Users, Sparkles, Star, ChevronRight } from "lucide-react";
@@ -24,17 +25,27 @@ interface DiscoverPageClientProps {
     matchPercent: number;
     sharedTag?: string;
   }>;
+  initialRecommended?: ItemWithStats[];
   currentUserId: string | null;
 }
 
 export function DiscoverPageClient({
   initialTrending,
   initialSuggestions,
+  initialRecommended = [],
   currentUserId,
 }: DiscoverPageClientProps) {
-  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const searchParams = useSearchParams();
+  const categoryParam = searchParams.get("category");
+  const [selectedCategory, setSelectedCategory] = useState<string | null>(categoryParam);
   const [trendingItems, setTrendingItems] = useState<ItemWithStats[]>(initialTrending);
   const [isLoadingTrending, setIsLoadingTrending] = useState(false);
+
+  // Sync from URL param changes (e.g. back/forward navigation)
+  useEffect(() => {
+    const cat = searchParams.get("category");
+    setSelectedCategory(cat);
+  }, [searchParams]);
 
   // Re-fetch trending items when category changes
   useEffect(() => {
@@ -221,6 +232,69 @@ export function DiscoverPageClient({
         </section>
       )}
 
+      {/* Recommended For You */}
+      {initialRecommended.length > 0 && (
+        <>
+          <Separator />
+          <section>
+            <div className="flex items-center gap-2 mb-3">
+              <Sparkles className="h-4 w-4 text-primary" />
+              <h2 className="font-display text-lg font-semibold">Recommended For You</h2>
+            </div>
+            <div className="flex gap-3 overflow-x-auto pb-2 -mx-4 px-4 scrollbar-none">
+              {initialRecommended.map((item, i) => (
+                <motion.div
+                  key={item.id}
+                  initial={{ opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: i * 0.05 }}
+                  className="shrink-0"
+                >
+                  <Link href={`/item/${item.id}`}>
+                    <Card className="w-[200px] overflow-hidden hover:border-primary/50 transition-colors">
+                      <div className="relative h-[120px] bg-muted">
+                        {item.imageUrl ? (
+                          <img
+                            src={item.imageUrl}
+                            alt={item.name}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-full items-center justify-center">
+                            <Star className="h-8 w-8 text-muted-foreground/40" />
+                          </div>
+                        )}
+                        <Badge
+                          variant="secondary"
+                          className="absolute top-2 left-2 text-[10px]"
+                        >
+                          {item.category.name}
+                        </Badge>
+                      </div>
+                      <CardContent className="p-3">
+                        <p className="font-medium text-sm truncate">
+                          {item.name}
+                        </p>
+                        <div className="flex items-center gap-1 mt-1">
+                          <Star className="h-3 w-3 text-star fill-star" />
+                          <span className="text-xs text-muted-foreground">
+                            {item.averageScore > 0
+                              ? item.averageScore.toFixed(1)
+                              : "—"}{" "}
+                            · {formatNumber(item.reviewCount)} review
+                            {item.reviewCount !== 1 ? "s" : ""}
+                          </span>
+                        </div>
+                      </CardContent>
+                    </Card>
+                  </Link>
+                </motion.div>
+              ))}
+            </div>
+          </section>
+        </>
+      )}
+
       <Separator />
 
       {/* Category Filters */}
@@ -265,7 +339,7 @@ export function DiscoverPageClient({
           </h2>
           {trendingItems.length > 6 && (
             <Link
-              href={`/search${selectedCategory ? `?q=${selectedCategory}` : ""}`}
+              href={`/search${selectedCategory ? `?category=${selectedCategory}` : ""}`}
               className="text-sm text-primary hover:underline flex items-center gap-0.5"
             >
               See all

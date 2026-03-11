@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
-import { getProfileByUsername, getProfileGrid, getIsFollowing } from "@/features/profile/lib/profile-queries";
+import { getProfileByUsername, getProfileGrid, getIsFollowing, getGridStatsData, getUserReviews, getSharedReviews } from "@/features/profile/lib/profile-queries";
 import { getTasteProfile, getVibeMatch } from "@/features/taste/lib/taste-queries";
 import { createServerClient } from "@/shared/lib/supabase/server";
 import { ProfilePageClient } from "./profile-page-client";
@@ -36,7 +36,7 @@ export default async function ProfilePage({ params }: ProfilePageProps) {
   const isOwnProfile = currentUserId === profile.id;
 
   // Fetch data in parallel
-  const [gridItems, tasteProfile, vibeMatch, isFollowing] = await Promise.all([
+  const [gridItems, tasteProfile, vibeMatch, isFollowing, userReviews, sharedReviews] = await Promise.all([
     getProfileGrid(profile.id),
     getTasteProfile(profile.id),
     !isOwnProfile && currentUserId
@@ -45,7 +45,17 @@ export default async function ProfilePage({ params }: ProfilePageProps) {
     !isOwnProfile && currentUserId
       ? getIsFollowing(currentUserId, profile.id)
       : Promise.resolve(false),
+    getUserReviews(profile.id),
+    !isOwnProfile && currentUserId
+      ? getSharedReviews(currentUserId, profile.id)
+      : Promise.resolve([]),
   ]);
+
+  // Conditionally compute grid stats if any stat widgets are present
+  const hasStatWidgets = gridItems.some((item) => item.type.startsWith("stat_"));
+  const gridStatsData = hasStatWidgets
+    ? await getGridStatsData(profile.id, tasteProfile)
+    : undefined;
 
   return (
     <ProfilePageClient
@@ -55,6 +65,9 @@ export default async function ProfilePage({ params }: ProfilePageProps) {
       vibeMatch={vibeMatch}
       isFollowing={isFollowing}
       isOwnProfile={isOwnProfile}
+      gridStatsData={gridStatsData}
+      userReviews={userReviews}
+      sharedReviews={sharedReviews}
     />
   );
 }

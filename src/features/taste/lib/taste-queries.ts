@@ -7,7 +7,7 @@
  */
 
 import { createServerClient } from "@/shared/lib/supabase/server";
-import { correlationToPercent } from "@/shared/lib/utils";
+import { correlationToPercent, cosineSimilarityToPercent } from "@/shared/lib/utils";
 import { PAGE_SIZES, TASTE } from "@/shared/lib/constants";
 import type { TasteProfile, VibeMatch, ProfileWithStats } from "@/shared/types/common";
 import { DEFAULT_THEME_COLOR } from "@/shared/types/common";
@@ -112,9 +112,9 @@ export async function getTasteProfile(userId: string): Promise<TasteProfile> {
 /**
  * Get the vibe match between two users.
  *
- * Queries user_taste_similarities for the pair (handling both orderings
- * since user_a < user_b in the matview), and user_taste_similarities_by_category
- * for per-category breakdown. Converts correlation to percentage.
+ * Uses GloVe embedding cosine similarity as primary signal, falls back
+ * to Pearson correlation from user_taste_similarities matview.
+ * Also fetches per-category breakdown when available.
  */
 export async function getVibeMatch(
   userAId: string,
@@ -122,11 +122,17 @@ export async function getVibeMatch(
 ): Promise<VibeMatch> {
   const supabase = await createServerClient();
 
-  // Matview stores user_a < user_b, so sort the pair
+  // Embedding table stores user_a < user_b, so sort the pair
   const [sortedA, sortedB] = [userAId, userBId].sort();
 
-  // Fetch overall similarity and per-category breakdown in parallel
-  const [overallResult, categoryResult] = await Promise.all([
+  // Fetch embedding similarity, Pearson correlation, and category breakdown in parallel
+  const [embeddingResult, overallResult, categoryResult] = await Promise.all([
+    supabase
+      .from("user_embedding_similarities")
+      .select("cosine_similarity")
+      .eq("user_a", sortedA)
+      .eq("user_b", sortedB)
+      .maybeSingle(),
     supabase
       .from("user_taste_similarities")
       .select("correlation, shared_ratings")
@@ -140,13 +146,14 @@ export async function getVibeMatch(
       .eq("user_b", sortedB),
   ]);
 
-  if (overallResult.error) {
-    throw new Error(`Failed to fetch vibe match: ${overallResult.error.message}`);
-  }
-
-  // Default to 50% (neutral) if no similarity data exists yet
+  const embeddingSim = embeddingResult.data?.cosine_similarity ?? 0;
   const overallCorrelation = overallResult.data?.correlation ?? 0;
   const sharedRatings = overallResult.data?.shared_ratings ?? 0;
+
+  // Use embedding similarity when available, otherwise fall back to Pearson
+  const overallPercent = embeddingSim > 0
+    ? cosineSimilarityToPercent(embeddingSim)
+    : correlationToPercent(overallCorrelation);
 
   // Build category breakdown
   const categoryBreakdown: VibeMatch["categoryBreakdown"] = [];
@@ -166,7 +173,7 @@ export async function getVibeMatch(
   return {
     userAId,
     userBId,
-    overallPercent: correlationToPercent(overallCorrelation),
+    overallPercent,
     sharedRatings,
     categoryBreakdown,
   };
@@ -175,8 +182,8 @@ export async function getVibeMatch(
 /**
  * Get users with the most similar taste to the given user.
  *
- * Queries user_taste_similarities matview for top matches,
- * joins with profiles, and transforms to ProfileWithStats.
+ * Uses GloVe embedding cosine similarity as primary signal, falls back
+ * to Pearson correlation. Joins with profiles and transforms to ProfileWithStats.
  */
 export async function getSimilarUsers(
   userId: string,
@@ -185,39 +192,71 @@ export async function getSimilarUsers(
   const pageSize = limit ?? PAGE_SIZES.discovery;
   const supabase = await createServerClient();
 
-  // Query similarities where user is either user_a or user_b
-  // We need to query both sides since matview stores user_a < user_b
-  const [asUserA, asUserB] = await Promise.all([
+  // Try embedding similarities first, fall back to Pearson correlation
+  const [embAsA, embAsB] = await Promise.all([
     supabase
-      .from("user_taste_similarities")
-      .select("user_b, correlation, shared_ratings")
+      .from("user_embedding_similarities")
+      .select("user_b, cosine_similarity")
       .eq("user_a", userId)
-      .gte("shared_ratings", TASTE.minSharedRatings)
-      .order("correlation", { ascending: false })
+      .order("cosine_similarity", { ascending: false })
       .limit(pageSize),
     supabase
-      .from("user_taste_similarities")
-      .select("user_a, correlation, shared_ratings")
+      .from("user_embedding_similarities")
+      .select("user_a, cosine_similarity")
       .eq("user_b", userId)
-      .gte("shared_ratings", TASTE.minSharedRatings)
-      .order("correlation", { ascending: false })
+      .order("cosine_similarity", { ascending: false })
       .limit(pageSize),
   ]);
 
-  // Merge results: map other_user_id -> correlation
   const matchMap = new Map<string, number>();
+  let usingEmbeddings = false;
 
-  if (asUserA.data) {
-    for (const row of asUserA.data) {
-      matchMap.set(row.user_b, row.correlation ?? 0);
+  if (embAsA.data) {
+    for (const row of embAsA.data) {
+      matchMap.set(row.user_b, row.cosine_similarity ?? 0);
+      usingEmbeddings = true;
     }
   }
-  if (asUserB.data) {
-    for (const row of asUserB.data) {
+  if (embAsB.data) {
+    for (const row of embAsB.data) {
       const existing = matchMap.get(row.user_a);
-      // Keep the higher correlation if duplicated (shouldn't happen, but safe)
-      if (existing === undefined || (row.correlation ?? 0) > existing) {
-        matchMap.set(row.user_a, row.correlation ?? 0);
+      if (existing === undefined || (row.cosine_similarity ?? 0) > existing) {
+        matchMap.set(row.user_a, row.cosine_similarity ?? 0);
+        usingEmbeddings = true;
+      }
+    }
+  }
+
+  // Fallback to Pearson correlation
+  if (matchMap.size === 0) {
+    const [corrAsA, corrAsB] = await Promise.all([
+      supabase
+        .from("user_taste_similarities")
+        .select("user_b, correlation, shared_ratings")
+        .eq("user_a", userId)
+        .gte("shared_ratings", TASTE.minSharedRatings)
+        .order("correlation", { ascending: false })
+        .limit(pageSize),
+      supabase
+        .from("user_taste_similarities")
+        .select("user_a, correlation, shared_ratings")
+        .eq("user_b", userId)
+        .gte("shared_ratings", TASTE.minSharedRatings)
+        .order("correlation", { ascending: false })
+        .limit(pageSize),
+    ]);
+
+    if (corrAsA.data) {
+      for (const row of corrAsA.data) {
+        matchMap.set(row.user_b, row.correlation ?? 0);
+      }
+    }
+    if (corrAsB.data) {
+      for (const row of corrAsB.data) {
+        const existing = matchMap.get(row.user_a);
+        if (existing === undefined || (row.correlation ?? 0) > existing) {
+          matchMap.set(row.user_a, row.correlation ?? 0);
+        }
       }
     }
   }
@@ -226,7 +265,7 @@ export async function getSimilarUsers(
     return [];
   }
 
-  // Sort by correlation desc and take top N
+  // Sort by similarity desc and take top N
   const sortedMatches = Array.from(matchMap.entries())
     .sort((a, b) => b[1] - a[1])
     .slice(0, pageSize);
@@ -243,11 +282,9 @@ export async function getSimilarUsers(
     throw new Error(`Failed to fetch similar user profiles: ${profilesError.message}`);
   }
 
-  // Fetch review counts and follower/following counts
   const profileMap = new Map<string, ProfileWithStats>();
 
   if (profiles) {
-    // Batch 3 queries instead of 3 per user
     const [reviewRows, followerRows, followingRows] = await Promise.all([
       supabase.from("reviews").select("user_id").in("user_id", otherUserIds),
       supabase.from("follows").select("following_id").in("following_id", otherUserIds),
@@ -290,15 +327,16 @@ export async function getSimilarUsers(
     }
   }
 
-  // Build result array preserving sort order
   const results: Array<{ profile: ProfileWithStats; matchPercent: number }> = [];
 
-  for (const [otherId, correlation] of sortedMatches) {
+  for (const [otherId, similarity] of sortedMatches) {
     const profile = profileMap.get(otherId);
     if (profile) {
       results.push({
         profile,
-        matchPercent: correlationToPercent(correlation),
+        matchPercent: usingEmbeddings
+          ? cosineSimilarityToPercent(similarity)
+          : correlationToPercent(similarity),
       });
     }
   }

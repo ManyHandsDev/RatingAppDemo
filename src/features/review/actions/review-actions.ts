@@ -27,8 +27,12 @@ export async function createReview(data: {
   body?: string;
   photoUrls?: string[];
   dimensionRatings: Array<{ dimension: string; score: number }>;
+  tags?: string[];
   newItemName?: string;
   newItemCategorySlug?: string;
+  newItemExternalId?: string;
+  newItemMetadata?: Record<string, unknown>;
+  newItemImageUrl?: string;
 }): Promise<ActionResult<{ reviewId: number; itemId: number }>> {
   try {
     const supabase = await createServerClient();
@@ -108,12 +112,23 @@ export async function createReview(data: {
       }
 
       // Create the new item
+      const insertPayload: Record<string, unknown> = {
+        name: data.newItemName.trim(),
+        category_id: category.id,
+      };
+      if (data.newItemExternalId) {
+        insertPayload.external_id = data.newItemExternalId;
+      }
+      if (data.newItemMetadata) {
+        insertPayload.metadata = data.newItemMetadata;
+      }
+      if (data.newItemImageUrl) {
+        insertPayload.image_url = data.newItemImageUrl;
+      }
+
       const { data: newItem, error: itemError } = await supabase
         .from("items")
-        .insert({
-          name: data.newItemName.trim(),
-          category_id: category.id,
-        })
+        .insert(insertPayload)
         .select("id")
         .single();
 
@@ -167,6 +182,23 @@ export async function createReview(data: {
       }
     }
 
+    // Insert tags (non-fatal — review still succeeds if tags fail)
+    if (data.tags && data.tags.length > 0) {
+      const tagsToInsert = data.tags
+        .map((t) => t.trim().toLowerCase())
+        .filter((t) => t.length >= 1 && t.length <= 50)
+        .slice(0, 8)
+        .map((tag) => ({ review_id: review.id, tag }));
+
+      if (tagsToInsert.length > 0) {
+        try {
+          await supabase.from("review_tags").insert(tagsToInsert);
+        } catch {
+          // Non-fatal: review still succeeds
+        }
+      }
+    }
+
     return { success: true, data: { reviewId: review.id, itemId: itemId! } };
   } catch (err) {
     return {
@@ -184,6 +216,7 @@ export async function updateReview(
     body?: string;
     photoUrls?: string[];
     dimensionRatings?: Array<{ dimension: string; score: number }>;
+    tags?: string[];
   }
 ): Promise<ActionResult> {
   try {
@@ -292,6 +325,26 @@ export async function updateReview(
 
       if (ratingsError) {
         return { success: false, error: ratingsError.message };
+      }
+    }
+
+    // Replace tags if provided (delete + re-insert)
+    if (data.tags !== undefined) {
+      await supabase.from("review_tags").delete().eq("review_id", reviewId);
+      if (data.tags.length > 0) {
+        const tagsToInsert = data.tags
+          .map((t) => t.trim().toLowerCase())
+          .filter((t) => t.length >= 1 && t.length <= 50)
+          .slice(0, 8)
+          .map((tag) => ({ review_id: reviewId, tag }));
+
+        if (tagsToInsert.length > 0) {
+          try {
+            await supabase.from("review_tags").insert(tagsToInsert);
+          } catch {
+            // Non-fatal
+          }
+        }
       }
     }
 

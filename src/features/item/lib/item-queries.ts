@@ -275,3 +275,137 @@ export async function getRatingDistribution(
     count: stats.count,
   }));
 }
+
+/**
+ * Get items similar to the given item using embedding cosine similarity.
+ */
+export async function getSimilarItems(
+  itemId: number,
+  limit: number = 6
+): Promise<ItemWithStats[]> {
+  const supabase = await createServerClient();
+
+  // Query both orderings of the similarity table
+  const [asItemA, asItemB] = await Promise.all([
+    supabase
+      .from("item_embedding_similarities")
+      .select("item_b, cosine_similarity")
+      .eq("item_a", itemId)
+      .order("cosine_similarity", { ascending: false })
+      .limit(limit),
+    supabase
+      .from("item_embedding_similarities")
+      .select("item_a, cosine_similarity")
+      .eq("item_b", itemId)
+      .order("cosine_similarity", { ascending: false })
+      .limit(limit),
+  ]);
+
+  // Merge and deduplicate, keeping highest similarity
+  const simMap = new Map<number, number>();
+  if (asItemA.data) {
+    for (const row of asItemA.data) {
+      simMap.set(row.item_b, row.cosine_similarity);
+    }
+  }
+  if (asItemB.data) {
+    for (const row of asItemB.data) {
+      const existing = simMap.get(row.item_a);
+      if (existing === undefined || row.cosine_similarity > existing) {
+        simMap.set(row.item_a, row.cosine_similarity);
+      }
+    }
+  }
+
+  if (simMap.size === 0) {
+    return [];
+  }
+
+  // Sort and take top N
+  const topItems = Array.from(simMap.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, limit);
+
+  const itemIds = topItems.map(([id]) => id);
+
+  // Fetch item details
+  const { data: itemsData } = await supabase
+    .from("items")
+    .select(`
+      id,
+      name,
+      description,
+      image_url,
+      categories:category_id (
+        id,
+        name,
+        slug,
+        icon,
+        rating_dimensions
+      )
+    `)
+    .in("id", itemIds);
+
+  if (!itemsData || itemsData.length === 0) {
+    return [];
+  }
+
+  // Fetch review stats
+  const { data: allReviews } = await supabase
+    .from("reviews")
+    .select("item_id, overall_score")
+    .in("item_id", itemIds);
+
+  const statsMap = new Map<number, { totalScore: number; count: number }>();
+  if (allReviews) {
+    for (const r of allReviews) {
+      const existing = statsMap.get(r.item_id);
+      if (existing) {
+        existing.totalScore += r.overall_score;
+        existing.count += 1;
+      } else {
+        statsMap.set(r.item_id, { totalScore: r.overall_score, count: 1 });
+      }
+    }
+  }
+
+  // Build result preserving similarity order
+  const itemMap = new Map<number, (typeof itemsData)[number]>();
+  for (const item of itemsData) {
+    itemMap.set(item.id as number, item);
+  }
+
+  return topItems
+    .map(([id]) => {
+      const item = itemMap.get(id);
+      if (!item) return null;
+
+      const cat = item.categories as unknown as {
+        id: number;
+        name: string;
+        slug: string;
+        icon: string;
+        rating_dimensions: string[] | null;
+      } | null;
+
+      const stats = statsMap.get(id);
+      const avgScore = stats ? stats.totalScore / stats.count : 0;
+
+      return {
+        id: item.id as number,
+        name: item.name as string,
+        description: (item.description as string | null) ?? "",
+        category: {
+          id: cat?.id ?? 0,
+          name: cat?.name ?? "",
+          slug: cat?.slug ?? "unknown",
+          icon: cat?.icon ?? "circle",
+          ratingDimensions: (cat?.rating_dimensions as string[] | undefined) ?? [],
+        },
+        imageUrl: item.image_url as string | null,
+        averageScore: Math.round(avgScore * 10) / 10,
+        reviewCount: stats?.count ?? 0,
+      };
+    })
+    .filter((x): x is ItemWithStats => x !== null);
+}

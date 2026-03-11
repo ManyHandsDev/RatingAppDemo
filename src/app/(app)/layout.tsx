@@ -34,6 +34,7 @@ export default async function AppLayout({
     { count: reviewCount },
     { count: followerCount },
     { count: followingCount },
+    { count: unreadNotifications },
   ] = await Promise.all([
     supabase
       .from("reviews")
@@ -47,6 +48,11 @@ export default async function AppLayout({
       .from("follows")
       .select("*", { count: "exact", head: true })
       .eq("follower_id", user.id),
+    supabase
+      .from("notifications")
+      .select("*", { count: "exact", head: true })
+      .eq("user_id", user.id)
+      .eq("read", false),
   ]);
 
   const profile: ProfileWithStats | null = profileRow
@@ -66,7 +72,7 @@ export default async function AppLayout({
     : null;
 
   return (
-    <AuthProvider profile={profile}>
+    <AuthProvider profile={profile} initialNotificationCount={unreadNotifications ?? 0}>
       <AppShell>{children}</AppShell>
     </AuthProvider>
   );

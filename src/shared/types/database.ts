@@ -96,7 +96,18 @@ export interface FollowRow {
 
 // ─── Profile Grid ────────────────────────────────────
 
-export type GridItemType = "review" | "photo" | "text_block" | "embed";
+export type GridItemType =
+  | "review"
+  | "photo"
+  | "text_block"
+  | "embed"
+  | "now_playing"
+  | "stat_avg_rating"
+  | "stat_review_count"
+  | "stat_top_categories"
+  | "stat_rating_distribution"
+  | "stat_taste_radar"
+  | "stat_category_breakdown";
 
 export interface ProfileGridItemRow {
   id: number;
@@ -129,6 +140,58 @@ export interface TasteSimilarityCategoryRow {
   correlation: number;
   shared_ratings: number;
   computed_at: string;
+}
+
+// ─── Likes ──────────────────────────────────────────
+
+export interface LikeRow {
+  user_id: string;
+  review_id: number;
+  created_at: string;
+}
+
+// ─── Bookmarks ──────────────────────────────────────
+
+export interface BookmarkRow {
+  user_id: string;
+  review_id: number;
+  created_at: string;
+}
+
+// ─── Comments ───────────────────────────────────────
+
+export interface CommentRow {
+  id: number;
+  review_id: number;
+  user_id: string;
+  body: string;
+  parent_id: number | null;
+  created_at: string;
+}
+
+// ─── Notifications ──────────────────────────────────
+
+export interface NotificationRow {
+  id: number;
+  user_id: string;
+  actor_id: string;
+  type: 'like' | 'comment' | 'follow' | 'reply';
+  review_id: number | null;
+  read: boolean;
+  created_at: string;
+}
+
+// ─── Spotify Connections ───────────────────────────────
+
+export interface SpotifyConnectionRow {
+  user_id: string;
+  spotify_user_id: string | null;
+  access_token: string;
+  refresh_token: string;
+  token_expires_at: string;
+  scopes: string;
+  created_at: string;
+  updated_at: string;
 }
 
 // ─── Utility ─────────────────────────────────────────

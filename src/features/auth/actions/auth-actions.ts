@@ -89,14 +89,22 @@ export async function signUpWithEmail(
       return { success: false, error: "This username is already taken" };
     }
 
-    // Create auth user
-    const { data: authData, error: signUpError } = await supabase.auth.signUp({
+    // Create auth user via admin API — bypasses email confirmation
+    // requirement and avoids rate limiting on the signup endpoint.
+    const adminClient = createAdminClient();
+    const { data: authData, error: createError } = await adminClient.auth.admin.createUser({
       email,
       password,
+      email_confirm: true,
+      user_metadata: { username: username.toLowerCase(), display_name: displayName },
     });
 
-    if (signUpError) {
-      return { success: false, error: mapAuthError(signUpError) };
+    if (createError) {
+      const msg = createError.message;
+      if (msg.includes("already been registered") || msg.includes("already exists")) {
+        return { success: false, error: "An account with this email already exists." };
+      }
+      return { success: false, error: mapAuthError(createError) };
     }
 
     if (!authData.user) {
@@ -105,27 +113,34 @@ export async function signUpWithEmail(
 
     const userId = authData.user.id;
 
-    // Insert profile row
-    const { error: profileError } = await supabase.from("profiles").insert({
+    // Insert profile row using admin client (bypasses RLS)
+    const { error: profileError } = await adminClient.from("profiles").insert({
       id: userId,
       username: username.toLowerCase(),
       display_name: displayName,
     });
 
     if (profileError) {
-      // Cleanup: delete the orphaned auth user using a service-role client,
-      // since the anon-key client lacks admin permissions for deleteUser.
       try {
-        const adminClient = createAdminClient();
         await adminClient.auth.admin.deleteUser(userId);
       } catch {
-        console.error(`Failed to clean up orphaned auth user ${userId} after profile creation failure`);
+        console.error(`Failed to clean up orphaned auth user ${userId}`);
       }
-
       return {
         success: false,
         error: "Account created but profile setup failed. Please contact support.",
       };
+    }
+
+    // Sign the user in so the session is established
+    const { error: signInError } = await supabase.auth.signInWithPassword({
+      email,
+      password,
+    });
+
+    if (signInError) {
+      // Account was created successfully — they can log in manually
+      return { success: true, data: { userId } };
     }
 
     return { success: true, data: { userId } };

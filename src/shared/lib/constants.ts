@@ -63,6 +63,7 @@ export const CATEGORY_COLORS: Record<string, string> = {
   games: "blue",
   restaurants: "rose",
   parks: "emerald",
+  misc: "amber",
 } as const;
 
 /**
@@ -88,6 +89,10 @@ export const CATEGORY_COLOR_CLASSES: Record<string, { selected: string; badge: s
     selected: "border-emerald-500 bg-emerald-500/10 text-emerald-400",
     badge: "border-emerald-500/30 text-emerald-400",
   },
+  amber: {
+    selected: "border-amber-500 bg-amber-500/10 text-amber-400",
+    badge: "border-amber-500/30 text-amber-400",
+  },
 } as const;
 
 /**
@@ -104,6 +109,7 @@ export const CATEGORY_ICONS: Record<string, string> = {
   games: "gamepad-2",
   "tv-shows": "tv",
   podcasts: "podcast",
+  misc: "shapes",
 } as const;
 
 /**
@@ -230,7 +236,33 @@ export const STARTER_TAGS: Record<string, string[]> = {
     "funny",
     "niche",
   ],
+  misc: [
+    "underrated",
+    "overrated",
+    "hidden gem",
+    "must-try",
+    "unique",
+    "classic",
+    "innovative",
+    "worth it",
+  ],
 } as const;
+
+/** Category → external API configuration */
+export const CATEGORY_API_MAP: Record<string, {
+  searchRoute: string;
+  tagRoute?: string;
+  requiresLocation?: boolean;
+  provider: string;
+}> = {
+  music: { searchRoute: "/api/spotify/search", tagRoute: "/api/lastfm/tags", provider: "Spotify" },
+  movies: { searchRoute: "/api/search/movies", tagRoute: "/api/tags/movies", provider: "TMDB" },
+  "tv-shows": { searchRoute: "/api/search/tv-shows", tagRoute: "/api/tags/tv-shows", provider: "TMDB" },
+  books: { searchRoute: "/api/search/books", provider: "Open Library" },
+  games: { searchRoute: "/api/search/games", provider: "RAWG" },
+  restaurants: { searchRoute: "/api/search/restaurants", requiresLocation: true, provider: "Yelp" },
+  podcasts: { searchRoute: "/api/search/podcasts", provider: "Spotify" },
+};
 
 /** Seed categories for initial database setup */
 export const SEED_CATEGORIES = [
@@ -281,5 +313,11 @@ export const SEED_CATEGORIES = [
     slug: "podcasts",
     icon: "podcast",
     ratingDimensions: ["content", "hosts", "production", "consistency"],
+  },
+  {
+    name: "Misc",
+    slug: "misc",
+    icon: "shapes",
+    ratingDimensions: ["quality", "uniqueness", "experience", "value"],
   },
 ] as const;

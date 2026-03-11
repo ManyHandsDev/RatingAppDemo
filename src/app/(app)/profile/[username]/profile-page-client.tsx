@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { ProfileHeader } from "@/features/profile/components/profile-header";
 import { ProfileGrid } from "@/features/profile/components/profile-grid";
 import { ProfileStats } from "@/features/profile/components/profile-stats";
+import { ProfileReviews } from "@/features/profile/components/profile-reviews";
+import { SharedReviews } from "@/features/profile/components/shared-reviews";
 import { TasteRadar } from "@/features/taste/components/taste-radar";
 import { TasteBreakdown } from "@/features/taste/components/taste-breakdown";
 import { VibeMatchRing } from "@/features/taste/components/vibe-match-ring";
@@ -16,7 +18,20 @@ import type {
   ProfileGridItem,
   TasteProfile,
   VibeMatch,
+  GridStatsData,
+  ReviewWithAuthor,
 } from "@/shared/types/common";
+
+interface SharedReview {
+  itemId: number;
+  itemName: string;
+  categorySlug: string;
+  imageUrl: string | null;
+  viewerScore: number;
+  viewerTitle: string;
+  profileScore: number;
+  profileTitle: string;
+}
 
 interface ProfilePageClientProps {
   profile: ProfileWithStats;
@@ -25,6 +40,9 @@ interface ProfilePageClientProps {
   vibeMatch: VibeMatch | null;
   isFollowing: boolean;
   isOwnProfile: boolean;
+  gridStatsData?: GridStatsData;
+  userReviews: ReviewWithAuthor[];
+  sharedReviews: SharedReview[];
 }
 
 export function ProfilePageClient({
@@ -34,6 +52,9 @@ export function ProfilePageClient({
   vibeMatch,
   isFollowing: initialIsFollowing,
   isOwnProfile,
+  gridStatsData,
+  userReviews,
+  sharedReviews,
 }: ProfilePageClientProps) {
   const router = useRouter();
   const [isFollowing, setIsFollowing] = useState(initialIsFollowing);
@@ -87,7 +108,7 @@ export function ProfilePageClient({
       {gridItems.length > 0 && (
         <section>
           <h2 className="font-display text-lg font-semibold mb-3">Grid</h2>
-          <ProfileGrid items={gridItems} profile={profile} />
+          <ProfileGrid items={gridItems} profile={profile} gridStatsData={gridStatsData} profileUserId={profile.id} />
         </section>
       )}
 
@@ -155,6 +176,26 @@ export function ProfilePageClient({
           </section>
         </>
       )}
+
+      {/* Shared Reviews (items you both reviewed) */}
+      {!isOwnProfile && sharedReviews.length > 0 && (
+        <>
+          <Separator />
+          <SharedReviews
+            reviews={sharedReviews}
+            viewerName="You"
+            profileName={profile.displayName}
+          />
+        </>
+      )}
+
+      {/* All Reviews */}
+      <Separator />
+      <ProfileReviews
+        reviews={userReviews}
+        displayName={profile.displayName}
+        isOwnProfile={isOwnProfile}
+      />
     </div>
   );
 }

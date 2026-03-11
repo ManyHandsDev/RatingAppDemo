@@ -51,6 +51,7 @@ export interface ReviewWithAuthor {
   body: string; // Fallback to ""
   photoUrls: string[];
   dimensionRatings: Array<{ dimension: string; score: number }>;
+  tags?: string[];
   createdAt: Date;
 }
 
@@ -114,12 +115,24 @@ export interface SearchResult {
   matchType: "prefix" | "fulltext";
 }
 
+/** Normalized result from any external search API */
+export interface ExternalSearchResult {
+  externalId: string;
+  name: string;
+  description: string;
+  imageUrl: string | null;
+  metadata: Record<string, unknown>;
+  suggestedTags?: string[];
+}
+
 /** Profile grid item for display */
 export interface ProfileGridItem {
   id: number;
   position: number;
   type: GridItemType;
   content: GridItemContent;
+  colSpan?: 1 | 2;
+  rowSpan?: 1 | 2;
 }
 
 /** Discriminated union for grid item content */
@@ -127,11 +140,41 @@ export type GridItemContent =
   | { type: "review"; reviewId: number; review?: ReviewWithAuthor }
   | { type: "photo"; url: string; caption?: string }
   | { type: "text_block"; text: string; style?: "quote" | "heading" | "body" }
-  | {
-      type: "embed";
-      provider: "spotify" | "youtube";
-      embedUrl: string;
-    };
+  | { type: "embed"; provider: "spotify" | "youtube"; embedUrl: string }
+  | { type: "now_playing" }
+  | { type: "stat_avg_rating" }
+  | { type: "stat_review_count" }
+  | { type: "stat_top_categories"; limit?: number }
+  | { type: "stat_rating_distribution" }
+  | { type: "stat_taste_radar" }
+  | { type: "stat_category_breakdown" };
+
+/** Pre-computed stats data passed as props to grid stat widgets */
+export interface GridStatsData {
+  averageRating: number;
+  reviewCount: number;
+  topCategories: Array<{
+    slug: string;
+    name: string;
+    icon: string;
+    count: number;
+    averageScore: number;
+  }>;
+  ratingDistribution: Array<{
+    bucket: string;
+    count: number;
+  }>;
+  categoryBreakdown: Array<{
+    slug: string;
+    name: string;
+    reviewCount: number;
+    percentage: number;
+  }>;
+  tasteRadar: Array<{
+    category: string;
+    score: number;
+  }>;
+}
 
 // ─── Action Result Type ──────────────────────────────
 
@@ -157,7 +200,7 @@ export const USERNAME_PATTERN = /^[a-zA-Z0-9_]{3,20}$/;
 export const GRID_COLUMNS_MOBILE = 2;
 export const GRID_COLUMNS_TABLET = 3;
 export const GRID_COLUMNS_DESKTOP = 4;
-export const MAX_GRID_ITEMS = 12;
+export const MAX_GRID_ITEMS = 12; // effective cell count (colSpan * rowSpan per item)
 
 // Image compression presets
 export const IMAGE_PRESETS = {

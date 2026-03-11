@@ -15,7 +15,7 @@
  */
 
 import { createServerClient } from "@/shared/lib/supabase/server";
-import { correlationToPercent } from "@/shared/lib/utils";
+import { correlationToPercent, cosineSimilarityToPercent } from "@/shared/lib/utils";
 import { PAGE_SIZES } from "@/shared/lib/constants";
 import type { FeedItem, ReviewWithAuthor } from "@/shared/types/common";
 
@@ -27,6 +27,26 @@ const FOLLOW_BOOST = 3.0;
 
 /** Bonus score for reviews with photos */
 const PHOTO_BONUS = 0.1;
+
+/** Max boost from tag similarity (Jaccard coefficient * this) */
+const TAG_BOOST_WEIGHT = 0.5;
+
+/** Weight for GloVe embedding cosine similarity boost */
+const EMBEDDING_BOOST_WEIGHT = 0.6;
+
+/** Compute Jaccard coefficient between two tag arrays */
+function jaccardCoefficient(a: string[], b: string[]): number {
+  if (a.length === 0 && b.length === 0) return 0;
+  const setB = new Set(b);
+  let intersection = 0;
+  for (let i = 0; i < a.length; i++) {
+    if (setB.has(a[i])) intersection++;
+  }
+  // Union = |A| + |B| - |intersection| (using deduplicated counts)
+  const setA = new Set(a);
+  const union = setA.size + setB.size - intersection;
+  return union === 0 ? 0 : intersection / union;
+}
 
 /**
  * Fetch the personalized feed for a user.
@@ -101,7 +121,7 @@ export async function getFeedForUser(
 
   // Fetch taste similarities between current user and all authors in parallel
   // The matview stores user_a < user_b, so we need to check both orderings
-  const [similaritiesResult, followsResult, viewerReviewsResult] = await Promise.all([
+  const [similaritiesResult, followsResult, viewerReviewsResult, viewerTagsResult, authorTagsResult, embeddingSimAsA, embeddingSimAsB] = await Promise.all([
     supabase
       .from("user_taste_similarities")
       .select("user_a, user_b, correlation, shared_ratings")
@@ -123,6 +143,28 @@ export async function getFeedForUser(
       .from("reviews")
       .select("item_id, overall_score")
       .eq("user_id", userId),
+    // Fetch viewer's tag vector
+    supabase
+      .from("user_tag_vectors")
+      .select("tags")
+      .eq("user_id", userId)
+      .maybeSingle(),
+    // Fetch author tag vectors
+    supabase
+      .from("user_tag_vectors")
+      .select("user_id, tags")
+      .in("user_id", authorIds),
+    // Fetch GloVe embedding similarities (user_a < user_b ordering)
+    supabase
+      .from("user_embedding_similarities")
+      .select("user_a, user_b, cosine_similarity")
+      .eq("user_a", userId)
+      .in("user_b", authorIds),
+    supabase
+      .from("user_embedding_similarities")
+      .select("user_a, user_b, cosine_similarity")
+      .eq("user_b", userId)
+      .in("user_a", authorIds),
   ]);
 
   // Build lookup maps
@@ -145,6 +187,34 @@ export async function getFeedForUser(
   if (viewerReviewsResult.data) {
     for (const row of viewerReviewsResult.data) {
       viewerRatings.set(row.item_id, row.overall_score);
+    }
+  }
+
+  // Build tag similarity map
+  const viewerTags: string[] = (viewerTagsResult.data?.tags as string[]) ?? [];
+  const tagSimilarityMap = new Map<string, number>();
+  if (viewerTags.length > 0 && authorTagsResult.data) {
+    for (const row of authorTagsResult.data) {
+      const authorTags = (row.tags as string[]) ?? [];
+      if (authorTags.length > 0) {
+        tagSimilarityMap.set(row.user_id as string, jaccardCoefficient(viewerTags, authorTags));
+      }
+    }
+  }
+
+  // Build GloVe embedding similarity map
+  const embeddingSimMap = new Map<string, number>();
+  if (embeddingSimAsA.data) {
+    for (const row of embeddingSimAsA.data) {
+      embeddingSimMap.set(row.user_b, row.cosine_similarity ?? 0);
+    }
+  }
+  if (embeddingSimAsB.data) {
+    for (const row of embeddingSimAsB.data) {
+      const existing = embeddingSimMap.get(row.user_a);
+      if (existing === undefined || (row.cosine_similarity ?? 0) > existing) {
+        embeddingSimMap.set(row.user_a, row.cosine_similarity ?? 0);
+      }
     }
   }
 
@@ -189,10 +259,22 @@ export async function getFeedForUser(
     // Photo bonus
     const photoBonus = photoUrls.length > 0 ? PHOTO_BONUS : 0;
 
-    // Compute final score
-    const score = similarityFactor * followBoost * recencyDecay + photoBonus;
+    // Tag similarity boost (Jaccard coefficient * weight)
+    const tagJaccard = tagSimilarityMap.get(authorId) ?? 0;
+    const tagBoost = tagJaccard * TAG_BOOST_WEIGHT;
 
-    const vibeMatchPercent = correlationToPercent(correlation);
+    // GloVe embedding similarity boost
+    const embeddingSim = embeddingSimMap.get(authorId) ?? 0;
+    const embeddingBoost = embeddingSim * EMBEDDING_BOOST_WEIGHT;
+
+    // Compute final score
+    const score = (similarityFactor + tagBoost + embeddingBoost) * followBoost * recencyDecay + photoBonus;
+
+    // Use best available similarity signal for vibe match display:
+    // GloVe embedding (0-1 range) if available, else Pearson correlation (-1 to 1)
+    const vibeMatchPercent = embeddingSim > 0
+      ? cosineSimilarityToPercent(embeddingSim)
+      : correlationToPercent(correlation);
 
     const review: ReviewWithAuthor = {
       id: raw.id as number,

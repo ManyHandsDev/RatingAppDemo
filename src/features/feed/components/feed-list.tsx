@@ -7,6 +7,7 @@ import { useAuthStore } from "@/shared/stores/auth-store";
 import { useFeedStore } from "@/shared/stores/feed-store";
 import { FeedCardWithDiscovery } from "@/features/feed/components/feed-card";
 import { FeedEmpty } from "@/features/feed/components/feed-empty";
+import { NowPlayingCard } from "@/features/feed/components/now-playing-card";
 import { LoadingSkeleton } from "@/shared/components/loading-spinner";
 import { getFeedForUser } from "@/features/feed/lib/feed-queries";
 import type { FeedItem } from "@/shared/types/common";
@@ -162,6 +163,8 @@ export function FeedList() {
           <div className="h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent" />
         </div>
       )}
+
+      <NowPlayingCard />
 
       <InfiniteScroll
         onLoadMore={handleLoadMore}

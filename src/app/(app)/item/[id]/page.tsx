@@ -1,8 +1,9 @@
 import { notFound } from "next/navigation";
 import { createServerClient } from "@/shared/lib/supabase/server";
-import { getItemById, getRatingDistribution } from "@/features/item/lib/item-queries";
+import { getItemById, getRatingDistribution, getSimilarItems } from "@/features/item/lib/item-queries";
 import { ItemDetail } from "@/features/item/components/item-detail";
 import { ItemReviewList } from "@/features/item/components/item-review-list";
+import { SimilarItems } from "@/features/item/components/similar-items";
 import type { ReviewWithAuthor } from "@/shared/types/common";
 
 interface ItemPageProps {
@@ -17,9 +18,10 @@ export default async function ItemPage({ params }: ItemPageProps) {
     notFound();
   }
 
-  const [item, ratingDistribution] = await Promise.all([
+  const [item, ratingDistribution, similarItems] = await Promise.all([
     getItemById(itemId),
     getRatingDistribution(itemId),
+    getSimilarItems(itemId, 6),
   ]);
 
   if (!item) {
@@ -121,6 +123,7 @@ export default async function ItemPage({ params }: ItemPageProps) {
         ratingDistribution={ratingDistribution}
       />
       <ItemReviewList itemId={itemId} />
+      <SimilarItems items={similarItems} />
     </div>
   );
 }

@@ -130,7 +130,7 @@ export function ItemDetail({
               size="lg"
               className="w-full shadow-lg md:shadow-none"
             >
-              <Link href={`/review/new?item=${item.id}`}>
+              <Link href={`/review/new?item=${item.id}&category=${item.category.slug}`}>
                 <PenLine className="h-4 w-4 mr-2" />
                 Rate {item.name}
               </Link>

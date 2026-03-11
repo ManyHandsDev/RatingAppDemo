@@ -11,6 +11,7 @@ import { updateProfile, updateProfileGrid } from "@/features/profile/actions/pro
 import { AvatarUpload } from "@/features/profile/components/avatar-upload";
 import { HeaderUpload } from "@/features/profile/components/header-upload";
 import { GridBuilder } from "@/features/profile/components/grid-builder";
+import { SpotifyConnectButton } from "@/features/profile/components/spotify-connect-button";
 import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
 import { Textarea } from "@/shared/ui/textarea";
@@ -19,7 +20,7 @@ import { Separator } from "@/shared/ui/separator";
 import { LoadingSkeleton } from "@/shared/components/loading-spinner";
 import { cn } from "@/shared/lib/utils";
 import { MAX_BIO_LENGTH } from "@/shared/types/common";
-import type { ProfileGridItem, GridItemContent } from "@/shared/types/common";
+import type { ProfileGridItem, GridItemContent, GridStatsData } from "@/shared/types/common";
 import type { GridItemType, JsonValue } from "@/shared/types/database";
 
 const THEME_PRESETS = [
@@ -45,6 +46,7 @@ export default function ProfileEditPage() {
   const [headerUrl, setHeaderUrl] = useState<string | null>(null);
   const [themeColor, setThemeColor] = useState("#6366F1");
   const [gridItems, setGridItems] = useState<ProfileGridItem[]>([]);
+  const [gridStatsData, setGridStatsData] = useState<GridStatsData | undefined>(undefined);
 
   // UI state
   const [isLoading, setIsLoading] = useState(true);
@@ -76,14 +78,34 @@ export default function ProfileEditPage() {
 
         if (gridData) {
           const items: ProfileGridItem[] = gridData.map(
-            (row: { id: number; position: number; type: string; content: unknown }) => ({
-              id: row.id,
-              position: row.position,
-              type: row.type as ProfileGridItem["type"],
-              content: row.content as unknown as GridItemContent,
-            })
+            (row: { id: number; position: number; type: string; content: unknown }) => {
+              const raw = row.content as Record<string, unknown>;
+              const { colSpan, rowSpan, ...contentFields } = raw;
+              // Default embed/now_playing items to colSpan 2 for better layout
+              const isWide = row.type === "embed" || row.type === "now_playing";
+              const defaultColSpan = isWide ? 2 : 1;
+              return {
+                id: row.id,
+                position: row.position,
+                type: row.type as ProfileGridItem["type"],
+                content: contentFields as unknown as GridItemContent,
+                colSpan: (colSpan as 1 | 2) || defaultColSpan,
+                rowSpan: (rowSpan as 1 | 2) || 1,
+              };
+            }
           );
           setGridItems(items);
+        }
+
+        // Fetch grid stats for stat widget previews
+        try {
+          const statsRes = await fetch("/api/profile/stats");
+          if (statsRes.ok) {
+            const stats = await statsRes.json();
+            setGridStatsData(stats);
+          }
+        } catch {
+          // Non-critical — stat widgets will show defaults
         }
       } catch (err) {
         console.error("Failed to load profile data:", err);
@@ -128,13 +150,17 @@ export default function ProfileEditPage() {
         return;
       }
 
-      // Save grid items from editor store
+      // Save grid items from editor store (merge spans into content JSON)
       const editorItems = useEditorStore.getState().items;
       if (editorItems.length > 0 || editorIsDirty) {
         const gridPayload = editorItems.map((item) => ({
           position: item.position,
           type: item.type as GridItemType,
-          content: item.content as unknown as JsonValue,
+          content: {
+            ...(item.content as unknown as Record<string, unknown>),
+            ...(item.colSpan && item.colSpan > 1 ? { colSpan: item.colSpan } : {}),
+            ...(item.rowSpan && item.rowSpan > 1 ? { rowSpan: item.rowSpan } : {}),
+          } as unknown as JsonValue,
         }));
 
         const gridResult = await updateProfileGrid(gridPayload);
@@ -169,17 +195,27 @@ export default function ProfileEditPage() {
     }
   };
 
-  const handleGridSave = async (items: ProfileGridItem[]) => {
-    // GridBuilder calls this on save — we batch it with the profile save
+  const handleGridSave = async (items: ProfileGridItem[], gridThemeColor?: string) => {
+    // GridBuilder calls this on save — merge spans into content JSON
     const gridPayload = items.map((item) => ({
       position: item.position,
       type: item.type as GridItemType,
-      content: item.content as unknown as JsonValue,
+      content: {
+        ...(item.content as unknown as Record<string, unknown>),
+        ...(item.colSpan && item.colSpan > 1 ? { colSpan: item.colSpan } : {}),
+        ...(item.rowSpan && item.rowSpan > 1 ? { rowSpan: item.rowSpan } : {}),
+      } as unknown as JsonValue,
     }));
 
     const result = await updateProfileGrid(gridPayload);
     if (!result.success) {
       setError(result.error);
+    }
+
+    // If theme color was changed in the grid builder, persist it
+    if (gridThemeColor) {
+      setThemeColor(gridThemeColor);
+      setFormDirty(true);
     }
   };
 
@@ -333,12 +369,24 @@ export default function ProfileEditPage() {
 
       <Separator />
 
+      {/* Connected Accounts */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Connected Accounts</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <SpotifyConnectButton />
+        </CardContent>
+      </Card>
+
+      <Separator />
+
       {/* Grid Builder */}
       <section>
         <h2 className="font-display text-lg font-semibold mb-3">
           Profile Grid
         </h2>
-        <GridBuilder initialItems={gridItems} onSave={handleGridSave} hideActionBar />
+        <GridBuilder initialItems={gridItems} initialThemeColor={themeColor} onSave={handleGridSave} hideActionBar gridStatsData={gridStatsData} />
       </section>
 
       {/* Sticky Save/Cancel Bar */}

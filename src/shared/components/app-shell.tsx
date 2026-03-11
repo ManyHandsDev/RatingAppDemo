@@ -335,9 +335,31 @@ export function AppShell({ children }: AppShellProps) {
               {/* Right sidebar */}
               <aside className="hidden lg:block w-[280px] shrink-0 sticky top-6 self-start space-y-4">
                 <div className="rounded-lg border border-border bg-card p-4">
-                  <p className="text-sm text-muted-foreground">
-                    Suggestions and trending content will appear here.
-                  </p>
+                  <h3 className="text-sm font-semibold mb-3">Quick Links</h3>
+                  <div className="space-y-2">
+                    <Link href="/discover" className="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground transition-colors">
+                      <Compass className="h-4 w-4" />
+                      Discover new items
+                    </Link>
+                    <Link href="/review/new" className="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground transition-colors">
+                      <Plus className="h-4 w-4" />
+                      Write a review
+                    </Link>
+                  </div>
+                </div>
+                <div className="rounded-lg border border-border bg-card p-4">
+                  <h3 className="text-sm font-semibold mb-2">Categories</h3>
+                  <div className="flex flex-wrap gap-1.5">
+                    {["Music", "Movies", "Restaurants", "Books", "Parks", "Games", "TV Shows", "Podcasts"].map((cat) => (
+                      <Link
+                        key={cat}
+                        href={`/discover?category=${cat.toLowerCase().replace(" ", "-")}`}
+                        className="text-xs px-2 py-1 rounded-full bg-secondary text-secondary-foreground hover:bg-secondary/80 transition-colors"
+                      >
+                        {cat}
+                      </Link>
+                    ))}
+                  </div>
                 </div>
               </aside>
             </div>

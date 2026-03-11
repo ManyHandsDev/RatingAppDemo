@@ -27,6 +27,7 @@ interface ReviewWithAuthorRow {
     dimension: string;
     score: number;
   }>;
+  review_tags?: Array<{ tag: string }>;
 }
 
 function toReviewWithAuthor(row: ReviewWithAuthorRow): ReviewWithAuthor {
@@ -52,6 +53,7 @@ function toReviewWithAuthor(row: ReviewWithAuthorRow): ReviewWithAuthor {
       dimension: r.dimension,
       score: r.score,
     })),
+    tags: row.review_tags?.map((t) => t.tag),
     createdAt: new Date(row.created_at),
   };
 }
@@ -80,6 +82,9 @@ const REVIEW_SELECT = `
   review_ratings (
     dimension,
     score
+  ),
+  review_tags (
+    tag
   )
 ` as const;
 
@@ -147,4 +152,24 @@ export async function getReviewById(
   }
 
   return toReviewWithAuthor(data as unknown as ReviewWithAuthorRow);
+}
+
+export async function getOtherReviewsForItem(
+  itemId: number,
+  excludeReviewId: number,
+  limit = 5
+): Promise<ReviewWithAuthor[]> {
+  const supabase = await createServerClient();
+
+  const { data, error } = await supabase
+    .from("reviews")
+    .select(REVIEW_SELECT)
+    .eq("item_id", itemId)
+    .neq("id", excludeReviewId)
+    .order("created_at", { ascending: false })
+    .limit(limit);
+
+  if (error || !data) return [];
+
+  return (data as unknown as ReviewWithAuthorRow[]).map(toReviewWithAuthor);
 }
